@@ -763,9 +763,11 @@
   // ---- Where the body parts are on the screen ---------------------------------------------------
   // The client keeps sending the real camera and the bones of the character (client.luau, pose.tick). Everything in meters,
   // relative to the spot and the ground. Without the camera it is calculated; without the bones AVERAGE is used.
+  // AVERAGE is good enough for the height of the tags, but not for dots and lines: the character sways and leans.
   const BONES = ["head", "neck", "chest", "pelvis", "handL", "handR", "footL", "footR", "armL", "armR"];
   const AVERAGE = { head: [0, 0, 1.6], neck: [0, 0, 1.49], chest: [0, 0, 1.36], pelvis: [0, 0, 0.95], handL: [-0.24, 0, 0.88], handR: [0.24, 0, 0.88], footL: [-0.1, 0, 0.08], footR: [0.1, 0, 0.08], armL: [-0.21, 0, 1.13], armR: [0.21, 0, 1.13] };
   let pose = { cam: null, bones: null, heading: 0 };
+  const known = () => !!(pose.bones && pose.bones.chest);      // the real pose, not only the height
   const rad = (d) => (d * Math.PI) / 180, mix = (a, b, f) => a.map((n, i) => n + (b[i] - n) * f);
   function takePose(data) {
     pose.cam = data.cam;
@@ -805,7 +807,7 @@
     return { Z, W, H, half, on, from, pick, body, size, right, ahead, heading, meter: H / 2 / half / on(body.pelvis)[2] };
   }
   // Only write what changed: otherwise the browser repaints everything with every breath
-  const put = (n, key, value) => { const old = n.put || (n.put = {}); if (old[key] === value) return; old[key] = value; if (key === "d") n.setAttribute("d", value); else n.style[key] = value; };
+  const put = (n, key, value) => { const old = n.put || (n.put = {}); if (old[key] === value) return; old[key] = value; if (key === "d") n.setAttribute("d", value); else if (key[0] === "-") n.style.setProperty(key, value); else n.style[key] = value; };
   const ANCHOR = {
     hair: ({ from, body }) => from(body.head, 0, 0.03, 0.15), hats: ({ from, body }) => from(body.head, 0.04, 0, 0.18),
     face: ({ from, body }) => from(body.head, -0.03, 0.09, 0.04), eyes: ({ from, body }) => from(body.head, 0.035, 0.09, 0.075),
@@ -859,9 +861,11 @@
     if (!points.length) return false;
     const wide = Math.min(200, Math.min(mid - L, R - mid) - 70), small = wide < 140, w = small ? 180 : wide, gap = 0.34 * eye.size * meter + 36, soft = ms ? 1 - Math.pow(0.0001, ms / 400) : 1;
     let busy = false;
+    const loose = !known();
     box.classList.toggle("narrow", small);
+    box.classList.toggle("loose", loose);
     for (const side of ["l", "r"]) {
-      const row = points.filter((p) => p.side === side).map((p) => ({ p, at: on(ANCHOR[p.id](eye)) })).sort((a, b) => a.at[1] - b.at[1]);
+      const row = points.filter((p) => p.side === side).map((p) => { const at = ANCHOR[p.id](eye); return { p, at: on(loose ? [0, 0, at[2]] : at) }; }).sort((a, b) => a.at[1] - b.at[1]);
       const seen = row.filter((r) => r.at[1] > 16 && r.at[1] < H - 90 && r.at[0] > L && r.at[0] < R);
       for (const r of row) {
         if (!seen.includes(r)) r.p.now_at = null;
@@ -884,6 +888,7 @@
         n.card.classList.toggle("up", up);
         put(n.card, "top", up ? "auto" : s.y + "px");
         put(n.card, "bottom", up ? H - s.y - 52 + "px" : "auto");
+        if (loose) put(n.card, "--reach", Math.max(0, Math.abs(mid - edge) - 0.2 * eye.size * meter).toFixed(0) + "px");
         put(n.line, "d", `M${edge} ${s.y + 26}H${bend}L${at[0].toFixed(1)} ${at[1].toFixed(1)}`);
       }
     }
@@ -974,6 +979,16 @@
     }
   }
 
+  // ---- Language: automatic or the player's own choice -------------------------------------------
+  const LANGUAGES = [["en", "English"], ["de", "Deutsch"], ["fr", "Français"], ["it", "Italiano"], ["es", "Español"], ["es-MX", "Español (México)"], ["pt-BR", "Português (Brasil)"], ["pl", "Polski"], ["ru", "Русский"], ["ko", "한국어"], ["ja", "日本語"], ["zh-CN", "简体中文"], ["zh-TW", "繁體中文"]];
+  let langAuto = "en", langChoice = "";
+  function pickLanguage(code) {
+    if (code === langChoice) return;
+    langChoice = code;
+    send("language", { code: code || "auto" });
+    receive({ action: "lang", lang: code || langAuto });
+  }
+
   // ---- Bar at the bottom: random, light, looks --------------------------------------------------
   let pop = "";
   const popKey = (name) => `[data-pop=${name}]`;
@@ -984,7 +999,7 @@
     $$("[data-pop]").forEach((b) => b.setAttribute("aria-expanded", String(b.dataset.pop === pop)));
     box.hidden = !pop;
     if (!pop) { box.dataset.sig = ""; return; }
-    const sig = pop === "looks" ? JSON.stringify([state.slots, !!state.busy, state.ready, state.tab === "body", state.can_store]) : pop + light + (state.tab === "body");
+    const sig = pop === "looks" ? JSON.stringify([state.slots, !!state.busy, state.ready, state.tab === "body", state.can_store]) : pop + light + (state.tab === "body") + lang + langChoice;
     if (!first && box.dataset.sig === sig) return;
     box.dataset.sig = sig;
     box.textContent = "";
@@ -995,6 +1010,9 @@
     } else if (pop === "light") {
       lights.forEach((name, i) => grid.append(pressed(button("secondary", name, () => { light = i; send("light", { index: i + 1 }); drawPop(); }, "light" + i), i === light)));
       head("Light"); box.append(grid);
+    } else if (pop === "language") {
+      for (const [code, name] of [["", "Automatic"], ...LANGUAGES]) grid.append(pressed(button("secondary", name, () => pickLanguage(code), "lang" + code), code === langChoice));
+      head("Language"); box.append(grid);
     } else lookList(box);
   }
   function lookList(box) {
@@ -1069,6 +1087,7 @@
   function show(data) {
     clearTimeout(closing);
     pointer.style.display = "none";
+    langAuto = data.lang_auto || data.lang || "en"; langChoice = data.lang_choice || "";
     shapeRows = Array.isArray(data.shape_rows) ? data.shape_rows : [];
     shapeMost = data.shape_most || 1.5;
     builds = Array.isArray(data.builds) ? data.builds : [];
@@ -1205,7 +1224,7 @@
   let waiting = null;
   async function receive(data) {
     if (waiting) return waiting.push(data);
-    if (data.action === "open" && (data.lang || "en") !== lang) {
+    if ((data.action === "open" || data.action === "lang") && (data.lang || "en") !== lang) {
       waiting = [data];
       try { await speak(data.lang || "en"); } catch (e) { console.error(e); }
       const all = waiting;
@@ -1250,6 +1269,7 @@
   function handle(data) {
     data = listed(data);
     if (data.action === "open") show(data);
+    else if (data.action === "lang") { if (state) draw(); }
     else if (data.action === "pose") takePose(data);
     else if (data.action === "close") hide();
     else if (data.action === "toast") toast(data.kind, data.text);

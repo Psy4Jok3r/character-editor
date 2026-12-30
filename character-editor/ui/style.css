@@ -177,6 +177,13 @@ button:disabled{opacity:.35}
 #ring .front{stroke-width:1.5;opacity:.4}
 #ring .ticks{stroke-width:1.2;opacity:.25}
 /* The character matters more than the info: lines and dots are only hinted at and light up when pointed at */
+#points.loose .pin,#points.loose path{display:none}
+/* Without a measured pose the lines only lead towards the character and fade out before it */
+#points.loose .tag::after{content:"";position:absolute;top:25px;width:var(--reach,0);height:1px;pointer-events:none;opacity:.45;transition:opacity .22s}
+#points.loose .tag.l::after{left:100%;background:linear-gradient(90deg,var(--ce-cyan),transparent)}
+#points.loose .tag.r::after{right:100%;background:linear-gradient(270deg,var(--ce-cyan),transparent)}
+#points.loose .tag.up::after{top:auto;bottom:25px}
+#points.loose .tag:is(.open,.active)::after{opacity:.95}
 #points path.active{stroke:rgba(145,237,247,.3)}#points path.open{stroke:rgba(145,237,247,.75);stroke-width:1.4}
 .away{opacity:0!important;visibility:hidden}
 .pin{position:absolute;left:0;top:0;width:28px;height:28px;pointer-events:auto;transition:none!important}
@@ -311,7 +318,8 @@ details[open]{padding-bottom:8px}
 #shape-reset{width:100%;margin-top:16px}
 .warning{margin-bottom:16px;padding:12px;border-radius:10px;border:1px solid rgba(250,176,5,.4);background:rgba(250,176,5,.1)}
 
-#hint{text-wrap:balance;position:absolute;left:var(--edge);bottom:var(--edge);max-width:200px;pointer-events:none;text-shadow:0 1px 3px #000,0 0 8px rgba(0,0,0,.8)}
+/* Above the minimap of the game, which can't be hidden */
+#hint{text-wrap:balance;position:absolute;left:var(--edge);bottom:20.5%;max-width:200px;pointer-events:none;text-shadow:0 1px 3px #000,0 0 8px rgba(0,0,0,.8)}
 
 #veil{position:absolute;inset:0;display:grid;place-items:center;background:rgba(3,12,15,.5)}
 .modal{position:relative;width:min(440px,92vw);padding:24px;background:linear-gradient(155deg,rgba(23,43,49,.94),rgba(5,10,12,.92) 65%);animation:appear .35s var(--ce-ease)}
