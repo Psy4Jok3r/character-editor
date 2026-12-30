@@ -1,5 +1,5 @@
 description = "Character editor: character, face, clothing and body shape"
-version = "1.0"
+version = "1.0.1"
 
 server_scripts = ["shared/config.luau", "shared/models.luau", "people.luau", "server.luau"]
 client_scripts = ["shared/config.luau", "shared/models.luau", "shared/story.luau", "shared/skincolors.luau", "shared/lang.luau", "client.luau"]

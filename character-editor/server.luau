@@ -222,6 +222,16 @@ net.on("chared:people_full", function(sender, models)
     end
 end)
 
+-- The line for "location" in shared/config.luau: where this admin stands and looks right now
+register_command("characterspot", function(source)
+    if not is_admin(source) then return end
+    local p = source ~= 0 and player(source)
+    if not p or not p.pos then return answer(source, "Type /characterspot in the game, at the place you want") end
+    local line = string.format("location = { x = %.2f, y = %.2f, z = %.2f, heading = %.0f },", p.pos.x, p.pos.y, p.pos.z, (p.heading or 0) % 360)
+    print("Character editor, for shared/config.luau: " .. line)
+    answer(source, line)
+end, { restricted = true, help = "Shows this place as the location setting of the character editor", usage = "/characterspot" })
+
 register_command("resetpeople", function(source, args)
     if not is_admin(source) then return end
     local sex = ({ man = "m", woman = "f" })[args[1] or ""]

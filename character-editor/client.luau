@@ -185,6 +185,24 @@ local pose = {
     at = -1, bones_at = -1, known = {},
 }
 
+-- How far the camera can go back before something (a railing, a wall) is between it and the character.
+-- A few lines side by side; props.ray is experimental, so without an answer everything stays as planned.
+local function free_distance(at, look, dist)
+    local ray = type(props) == "table" and props.ray
+    if not ray then return dist end
+    local near = 0.6 / dist
+    for i = -4, 4 do
+        local from = { x = look.x, y = look.y, z = math.max(spot.ground + 0.15, look.z + i * 0.19) }
+        local to = { x = at.x, y = at.y, z = at.z + i * 0.07 }
+        local dx, dy, dz = to.x - from.x, to.y - from.y, to.z - from.z
+        local ok, hit = pcall(ray, from.x + dx * near, from.y + dy * near, from.z + dz * near, to.x, to.y, to.z)
+        if ok and type(hit) == "table" and type(hit.x) == "number" and type(hit.y) == "number" then
+            dist = math.min(dist, math.sqrt((hit.x - from.x) ^ 2 + (hit.y - from.y) ^ 2) - 0.25)
+        end
+    end
+    return dist
+end
+
 local function aim_camera(ms)
     if not (open and spot) then return end
     local view = VIEWS[cam.view]
@@ -198,8 +216,13 @@ local function aim_camera(ms)
     local side = dist * CFG.camera_side                 -- puts the character in the gap between the two columns
     local lx, ly = spot.x + dy * side, spot.y - dx * side
     local z = spot.ground + view[1]
-    local at = { x = lx + dx * dist, y = ly + dy * dist, z = z + dist * 0.04 }
-    camera.set(at, { x = lx, y = ly, z = z }, 45, ms or 0)
+    local at, fov = { x = lx + dx * dist, y = ly + dy * dist, z = z + dist * 0.04 }, 45
+    local free = math.max(free_distance(at, { x = lx, y = ly, z = z }, dist), math.min(dist, 0.8))
+    if free < dist then      -- closer with a wider angle: the character stays the same size in the picture
+        fov = math.min(85, math.deg(2 * math.atan(math.tan(math.rad(45 / 2)) * dist / free)))
+        at = { x = lx + dx * free, y = ly + dy * free, z = z + free * 0.04 }
+    end
+    camera.set(at, { x = lx, y = ly, z = z }, fov, ms or 0)
     set_light(at, dist)
 end
 
@@ -241,7 +264,7 @@ end
 function pose.read()
     local list = {}
     for i = 1, 30 do list[i] = 0 end
-    if tab ~= "body" then
+    if not CE_BARE.shown then
         list[3] = pose.height(look and look.model)
         return list
     end
@@ -825,7 +848,7 @@ local function push_state()
         undo = #undo, redo = #redo, busy = busy_text, left = look and look.left or 0, ready = look ~= nil and look.parts ~= nil,
         shape = { size = shape.size or 1, values = shape, ok = shape_ok }, slots = slots, can_store = store ~= nil,
         has_saved = saved ~= nil, scanning = current ~= nil and current.scanning == true, total = current and current.total or 0,
-        other_body = look ~= nil and hex(skin.current(), 16) ~= look.model,
+        other_body = tab == "body" and CE_BARE.other == true,
         styles = styles, style = style or false, worn = worn, who = who, gather = gather, hero = look and CE_HEROES[look.model] or false, most_styles = CFG.most_styles,
     })
 end
@@ -1085,7 +1108,7 @@ local function auto_scan()
 end
 
 local function preview_step()
-    if not open or tab == "body" or job then return end
+    if not open or job or (tab == "body" and not (look and look.parts == nil)) then return end
 
     if want and now() - last_place >= 1.1 then
         if want.fresh and not want.cleared then
@@ -1132,7 +1155,10 @@ local function preview_step()
         want = { list = { same_row(look) }, look = look, scan = false, back = true }
         return
     end
-    if not want and placed and placed.done then return auto_scan() end
+    if not want and placed and placed.done then
+        if CE_BARE.shown and CE_BARE.stands() then return end       -- the player stands there, nothing left to collect
+        return auto_scan()
+    end
     if want or not placed then return end
     local states, missing = peds.states()
     if type(states) ~= "table" then return end
@@ -1147,6 +1173,7 @@ local function preview_step()
         if waited > 25 then fail_preview("The character didn't appear in time") end
         return
     end
+    if CE_BARE.shown and tab ~= "body" then CE_BARE.hide() end       -- up to here the player stood in for the new preview
 
     if placed.scan then
         local waiting = false
@@ -1226,7 +1253,7 @@ end
 local function end_job(ok, why)
     local done = job.on_done
     if ok then CE_BARE.me = nil end
-    if ok then applied = { model = job.target.model, key = skin.preset(), pieces = job.target.pieces, origin = origin_of(job.target) } end
+    if ok then applied = { model = job.target.model, key = skin.preset(), pieces = job.target.pieces, origin = origin_of(job.target), target = job.target } end
     job = nil
     if done then done(ok, why) end
 end
@@ -1242,7 +1269,7 @@ local function dress_ready()
     if not target.donors then return true end
     local foreign = {}
     for i, piece in ipairs(target.pieces) do if target.from[i] > 0 then foreign[#foreign + 1] = piece end end
-    if clothes_ready(foreign, target.donors, open and stage_rows[1] or nil) then return now() >= job.hold end
+    if clothes_ready(foreign, target.donors, open and front() or nil) then return now() >= job.hold end
     job.why = "The clothing could not be loaded"
     return false
 end
@@ -1294,16 +1321,17 @@ local function wear_step()
     end
 end
 
-local function export_look()
+local function export_look(instead)      -- instead: these items in place of those of the look
     if not look or not look.parts then return nil end
+    local parts = instead or look.parts
     local out = { model = look.model, shape = CE_CLEAN_SHAPE(shape) }
-    if look.custom or not look.preset then
-        out.pieces = piece_list(look.parts)
-        local donors, at = donors_of(look.parts), {}
+    if instead or look.custom or not look.preset then
+        out.pieces = piece_list(parts)
+        local donors, at = donors_of(parts), {}
         if #donors > 0 then
             for i, model in ipairs(donors) do at[model] = i end
             out.donors, out.from = donors, {}
-            for i, part in ipairs(look.parts) do out.from[i] = part.from and at[part.from] or 0 end
+            for i, part in ipairs(parts) do out.from[i] = part.from and at[part.from] or 0 end
         end
     else
         out.preset = look.preset
@@ -1316,8 +1344,8 @@ local function put_shape(value)
     return ok and done == true
 end
 
--- Bare upper body: for tattoos only the preview undresses, on the body tab the real player does (ped.shape only
--- affects that one). The look keeps its clothing. Women wear a sports top. Global because of the limit of 200 local names.
+-- Bare upper body: for tattoos the preview undresses, on the body tab the real player does. The look keeps its
+-- clothing. Women wear a sports top. Global because of the limit of 200 local names.
 CE_BARE = {
     on = false,         -- tattoos are open
     off = {},           -- characters for which the game refuses undressing
@@ -1365,35 +1393,74 @@ function CE_BARE.failed()
     return CE_BARE.refresh()
 end
 
--- The real player. me: what they wore before (back), what they wear for viewing (pieces), whether they already wear it (bare).
-function CE_BARE.body()
-    local model = hex(skin.current(), 16)
-    if CE_BARE.me or job or not model or not CE_HEROES[model] then return end
-    local list, left = skin.pieces()
-    if not list or left ~= 0 then return end
-    local parts, back = read_parts(list), nil
-    if applied and applied.pieces and wearing({ model = model }) then
-        if next(applied.origin) ~= nil then return end      -- foreign clothing needs its characters: changing back would not be safe
-        local before = {}
-        for i, piece in ipairs(applied.pieces) do before[i] = { piece = piece } end
-        parts, back = keep_drawn(parts, before), { model = model, pieces = applied.pieces }
-    else
-        local key = hex(skin.preset(), 8)
-        if not key then return end
-        back = { model = model, preset = key }
-    end
-    local bare = CE_BARE.strip(parts, model)
-    if not bare then return end
-    CE_BARE.me = { model = model, back = back, pieces = piece_list(bare), bare = false, tries = 0, next_try = 0 }
-    set_busy("Loading character")
+-- ped.shape only affects the real player, not the preview. So on the body tab the player puts on the character from the
+-- editor (without its top), and on the other tabs, as soon as the body shape was changed, the player takes the place of the
+-- preview a moment after each click. They get the old character back when the editor closes without "Done".
+-- me: back = what they wore before, worn = key of what they wear now, asked = a change is under way.
+-- CE_BARE.shown: the player stands there instead of the preview.
+function CE_BARE.hide() CE_BARE.shown = false; ped.hide(true) end
+function CE_BARE.shaped()
+    for name, value in pairs(shape) do if value ~= (name == "size" and 1 or 0) then return true end end
+    return false
 end
-function CE_BARE.put_back(back)      -- true if the game accepts the order
-    if back.pieces then
-        local ok, done = pcall(skin.make, back.model, back.pieces)
-        return ok and done == true
+-- true: on this tab the player may take the place of the preview: it is finished and nothing more has to be collected
+function CE_BARE.stands()
+    if not open or tab == "body" or not CE_BARE.shaped() or not (look and look.parts) then return false end
+    if want or not placed or not placed.done or placed.rest then return false end
+    local sex = CE_HEROES[look.model]
+    if sex and CFG.people_per_style > 0 then
+        local c = crowd(sex)
+        return (c.ready or now() - c.asked >= 6) and #lacking(sex) == 0
     end
-    skin.set(back.model, back.preset)
-    return true
+    local into = pool_now()
+    return not COLLECTS[tab] or into.rounds >= CFG.auto_rounds or into.dry >= 2
+end
+function CE_BARE.key(target)
+    if target.reset then return "reset" end
+    if target.preset then return target.model .. "|" .. target.preset end
+    local names = copy(target.pieces)
+    table.sort(names)
+    return target.model .. "|" .. table.concat(names, ",")
+end
+function CE_BARE.begin()
+    local model, back = hex(skin.current(), 16), nil
+    if not model then back = { reset = true }
+    elseif applied and applied.target and wearing({ model = model }) then back = applied.target
+    else
+        local key, list, left = hex(skin.preset(), 8), skin.pieces()
+        if key then back = { model = model, preset = key }
+        elseif list and #list > 0 and left == 0 then back = { model = model, pieces = piece_list(read_parts(list)) } end
+    end
+    -- Without a way back the player stays as they are
+    CE_BARE.me = { back = back, worn = back and CE_BARE.key(back), refused = {}, tries = 0, next_try = 0, since = now() }
+end
+-- What the player should wear now; nil if the game refuses it
+function CE_BARE.goal(me)
+    if not me.back then return nil end
+    local how = tab == "body" and "body" or CE_BARE.on and "bare" or "full"
+    if me.look ~= look or me.parts ~= look.parts or me.how ~= how then
+        me.look, me.parts, me.how, me.goal, me.since = look, look.parts, how, nil, now()
+        local bare = how ~= "full" and (look.left or 0) == 0 and CE_BARE.strip(look.parts, look.model)
+        local seen = export_look(bare or nil)
+        me.stripped = bare and true or false
+        if seen and not me.refused[CE_BARE.key(seen)] then me.goal = seen end
+    end
+    return me.goal
+end
+function CE_BARE.refuse(me, target)
+    me.look, me.since = nil, now()
+    if me.how == "body" and me.stripped then
+        CE_BARE.off[target.model] = true        -- once more with clothes
+    else
+        me.refused[CE_BARE.key(target)] = true
+    end
+end
+function CE_BARE.order(target)      -- true if the game accepts the order, otherwise false and why
+    if target.reset then skin.reset(); return true end
+    if not target.pieces then skin.set(target.model, target.preset); return true end
+    local fine, done, why = pcall(skin.make, target.model, target.donors and turned(target.pieces) or target.pieces)
+    if not fine then return false, "bad" end
+    return done == true, why
 end
 -- On every change the game places the character 1 m too high, and it would stay there while frozen. So let go briefly
 -- until it stands (height no longer changes), as long as it is invisible. true: still falling.
@@ -1405,66 +1472,118 @@ function CE_BARE.falling(me)
     me.z = z
     if open and since < 3 and not (since > 0.4 and still) then return true end
     me.falls, me.z = nil, nil
-    if open then
-        ped.set({ frozen = true })
-        ped.hide(tab ~= "body")
-        if tab == "body" then set_busy(false) end
-    end
+    if open then ped.set({ frozen = true }) end
     return false
 end
+function CE_BARE.show(other)
+    if CE_BARE.shown and CE_BARE.other == other then return end
+    CE_BARE.shown, CE_BARE.other = true, other
+    if front() then      -- characters the clothing comes from may stay
+        local need = look and look.parts and donors_of(look.parts) or {}
+        if style then need[#need + 1] = style end
+        local rest = with_donors({}, need)
+        if #rest == 0 or now() - last_place < 1.1 or not place(rest) or front() then clear_stage() end
+    end
+    ped.hide(false)
+    if tab == "body" then set_busy(false) end
+    push_state()
+end
 function CE_BARE.step()
-    local me = CE_BARE.me
-    if not me or job or CE_BARE.falling(me) then return end
-    local wanted = open and tab == "body"
+    local me, on_body = CE_BARE.me, open and tab == "body"
+    if job then return end
+    local stands = open and CE_BARE.stands()
+    if not me then
+        if stands or on_body and look and look.parts then CE_BARE.begin() end
+        return
+    end
+    if CE_BARE.falling(me) then return end
     if me.asked then
-        local done, failed = false, false
-        if me.to_bare or me.back.pieces then
+        local target, done, failed = me.target, false, false
+        if target.pieces then
             local state = skin.made()
             done, failed = state == "made", state == "failed"
-        else
-            done = hex(skin.current(), 16) == me.model and hex(skin.preset(), 8) == me.back.preset
-        end
+        elseif target.reset then done = now() - me.asked > 2
+        else done = hex(skin.current(), 16) == target.model and hex(skin.preset(), 8) == target.preset end
         if not done and not failed and now() - me.asked < 12 then return end
         me.asked = nil
         if done then
-            me.bare, me.tries = me.to_bare, 0
+            local home = target == me.back
+            me.worn, me.tries = CE_BARE.key(target), 0
             me.next_try = now() + 8.2        -- the game accepts no new change until then, and skin.set doesn't say so
-            applied = not me.bare and me.back.pieces and { model = me.model, key = skin.preset(), pieces = me.back.pieces, origin = {} } or nil
-            if open then put_shape(shape) else put_shape(saved and saved.shape) end
+            applied = home and target.model and { model = target.model, key = skin.preset(), pieces = target.pieces, origin = origin_of(target), target = target } or nil
+            put_shape(open and shape or not open and saved and saved.shape or nil)
             if open then
-                ped.hide(true)
+                CE_BARE.hide()
                 ped.set({ frozen = false })
                 me.falls = now()
-                return
             end
         else
+            me.worn = failed and me.before or "?"
             me.tries, me.next_try = me.tries + 1, now() + 8.5
-            if failed and me.to_bare then me.bare = false end
+            if open and target ~= me.back then CE_BARE.refuse(me, target) end
         end
-        if wanted then ped.hide(false) end
-        if wanted and (done or me.to_bare) then set_busy(false) end
         return
     end
-    if me.bare == wanted then
-        if not wanted then CE_BARE.me = nil end
+
+    -- Otherwise the hidden player simply stays as they are: that saves changes.
+    if open and not on_body and not stands then return end
+    if on_body and not (look and look.parts) then return end
+    local target = me.back
+    if open then target = CE_BARE.goal(me) end
+    if not target then
+        if on_body then CE_BARE.show(true)
+        elseif not open then CE_BARE.me = nil
+        elseif not front() and not want then      -- refused: back to the preview
+            want = { list = { new_row(look) }, look = look, scan = false }
+            set_busy("Loading character")
+        end
         return
     end
-    if wanted and me.tries > 0 then CE_BARE.me = nil; CE_BARE.off[me.model] = true; return set_busy(false) end
-    if me.tries > 5 then CE_BARE.me = nil; return ui.notify(CE_T("Your character could not be loaded: %s", CE_T("Timed out"))) end
+    if me.worn == CE_BARE.key(target) then
+        if not open then CE_BARE.me = nil; return end
+        -- Landed on the preview? Then take it away and fall once more.
+        local p = player(my_id())
+        if not CE_BARE.shown and front() and p and p.pos and p.pos.z > spot.z - CFG.preview_height + 0.25 and not me.again then
+            me.again = true
+            clear_stage()
+            ped.set({ frozen = false })
+            me.falls = now()
+            return
+        end
+        me.again = nil
+        CE_BARE.show(false)
+        return
+    end
+    if stands and now() - me.since < 1.2 then return end        -- wait until the clicking stops
+    if not open and me.tries > 5 then CE_BARE.me = nil; return ui.notify(CE_T("Your character could not be loaded: %s", CE_T("Timed out"))) end
     if now() < me.next_try or not can_change() then return end
-    local ok
-    if wanted then
-        local fine, done = pcall(skin.make, me.model, me.pieces)
-        if not fine then me.tries = 1; return end
-        ok = done == true
-    else ok = CE_BARE.put_back(me.back) end
-    -- Counts as undressed from the order on: if something gets in the way, it is dressed again in any case
-    if ok then me.asked, me.to_bare, me.bare = now(), wanted, true; if open then ped.hide(true) end else me.next_try = now() + 1 end
+    if target.donors then
+        local foreign = {}
+        for i, piece in ipairs(target.pieces) do if target.from[i] > 0 then foreign[#foreign + 1] = piece end end
+        if not clothes_ready(foreign, target.donors, open and front() or nil) then
+            if now() - me.since > 40 then
+                me.since, me.tries = now(), me.tries + 1
+                if open then CE_BARE.refuse(me, target) end
+            end
+            return
+        end
+    end
+    local ok, why = CE_BARE.order(target)
+    if ok then
+        me.asked, me.target, me.before, me.worn = now(), target, me.worn, "?"
+        if open then CE_BARE.hide() end
+    else
+        me.next_try = now() + 1
+        if why == "bad" then
+            me.tries = me.tries + 1
+            if open then CE_BARE.refuse(me, target) end
+        end
+    end
 end
 
 -- Outside the editor only the characters stand there whose clothing nearby players wear.
 local function cast_step()
-    if open or job or now() - last_place < 1.1 then return end
+    if open or job or CE_BARE.me or now() - last_place < 1.1 then return end
     if #others == 0 then
         cast_since = nil
         if #stage_rows > 0 then clear_stage() end
@@ -1500,6 +1619,7 @@ local function close_editor()
     SendNUIMessage({ action = "close" })
     SetNuiFocus(false, false)
     clear_stage()
+    CE_BARE.shown = false
     ped.hide(false)
     ped.set(nil)
     camera.clear(400)
@@ -1510,12 +1630,40 @@ local function close_editor()
     put_shape(saved and saved.shape)
 end
 
+-- A fixed place for the editor (CFG.location). back = where the player was, going = on the way there since,
+-- there = arrived, the editor may open.
+CE_PLACE = {}
+function CE_PLACE.wanted()
+    local at = CFG.location
+    if type(at) ~= "table" then return nil end
+    for _, axis in ipairs({ "x", "y", "z" }) do
+        local v = at[axis]
+        if type(v) ~= "number" or v ~= v or math.abs(v) >= 100000 then return nil end
+    end
+    return at
+end
+function CE_PLACE.away(at)
+    local p = player(my_id())
+    if not p or not p.pos then return math.huge end
+    return math.sqrt((p.pos.x - at.x) ^ 2 + (p.pos.y - at.y) ^ 2 + (p.pos.z - at.z) ^ 2)
+end
+function CE_PLACE.go()
+    local at, p = CE_PLACE.wanted(), player(my_id())
+    CE_PLACE.back = CE_PLACE.back or { x = p.pos.x, y = p.pos.y, z = p.pos.z, heading = p.heading or 0 }
+    CE_PLACE.going, CE_PLACE.z, CE_PLACE.turned = now(), nil, nil
+    if CE_PLACE.away(at) > 1.5 then teleport.to(at.x, at.y, at.z, false, { direct = true }) end
+end
+function CE_PLACE.turn(heading)
+    if type(heading) == "number" and heading == heading and ped.face then pcall(ped.face, heading % 360) end
+end
+
 local function open_editor()
-    if open then return end
+    if open or CE_PLACE.going then return end
     if job or CE_BARE.me then return ui.notify(CE_T("You're changing right now. Please wait a moment.")) end
-    CE_BARE.on, CE_BARE.off = false, {}
+    CE_BARE.on, CE_BARE.off, CE_BARE.shown, CE_BARE.other = false, {}, false, false
     if not can_change() then return ui.notify(CE_T("The editor only works on foot and while conscious.")) end
     if not IsNuiReady() then return ui.notify(CE_T("The interface is still loading. Please try again shortly.")) end
+    if CE_PLACE.wanted() and not CE_PLACE.there then return CE_PLACE.go() end
     SetNuiFocusKeepInput(false)
     local ok = SetNuiFocus(true, true)
     if not ok then return ui.notify(CE_T("The interface is not available.")) end
@@ -1541,7 +1689,7 @@ local function open_editor()
     for i, row in ipairs(CE_BUILDS) do build_names[i] = row[1] end
     for _, check in pairs(story_check) do check.sent = nil end
     people_shown = nil
-    SendNUIMessage({ action = "open", lang = CE_LANG(), camera = { side = CFG.camera_side, views = VIEWS }, shape_rows = CE_SHAPE, shape_most = CE_SHAPE_MOST, builds = build_names, lights = light and lights or {}, light = lamp })
+    SendNUIMessage({ action = "open", lang = CE_LANG(), lang_auto = CE_LANG(true), lang_choice = CE_LANG_CHOICE, camera = { side = CFG.camera_side, views = VIEWS }, shape_rows = CE_SHAPE, shape_most = CE_SHAPE_MOST, builds = build_names, lights = light and lights or {}, light = lamp })
     local model = hex(skin.current(), 16)
     if model and CE_MODELS[model] then
         pool = new_pool(model)
@@ -1560,22 +1708,59 @@ local function open_editor()
     aim_camera(600)
 end
 
+function CE_PLACE.step()
+    if CE_PLACE.going then
+        local waited, p = now() - CE_PLACE.going, player(my_id())
+        if not p or not p.pos or waited < 0.4 or teleport.busy() and waited < 25 then return end
+        local still = CE_PLACE.z and math.abs(CE_PLACE.z - p.pos.z) < 0.02
+        CE_PLACE.z = p.pos.z
+        if not still and waited < 25 then return end
+        if not CE_PLACE.turned then      -- turning takes a moment too
+            CE_PLACE.turned = now()
+            return CE_PLACE.turn(CFG.location.heading)
+        end
+        if now() - CE_PLACE.turned < 0.5 then return end
+        -- If the game didn't let the player go there, the editor opens where they stand.
+        CE_PLACE.going, CE_PLACE.there = nil, true
+        open_editor()
+        CE_PLACE.there = nil
+        return
+    end
+    local back = CE_PLACE.back
+    if CE_PLACE.home then
+        if teleport.busy() or now() - CE_PLACE.home.since < 0.4 then return end
+        CE_PLACE.turn(CE_PLACE.home.heading)
+        CE_PLACE.home = nil
+        return
+    end
+    if not back or open or job or CE_BARE.me or teleport.busy() then return end
+    CE_PLACE.back = nil
+    -- Whoever is somewhere else by now stays there
+    if CFG.location_return == false or CE_PLACE.away(CFG.location) > 60 or CE_PLACE.away(back) < 1.5 then return end
+    CE_PLACE.home = { since = now(), heading = back.heading }
+    teleport.to(back.x, back.y, back.z, false, { direct = true })
+end
+
 local function set_tab(name)
     if name == tab then return end
     local was = tab
     tab = name
     if name == "body" then
         -- ped.shape only affects the real player, not the preview character.
-        want, placed, style_at = nil, nil, nil
         stop_scanning()
-        clear_stage()
-        last_place = now()
-        ped.hide(false)
-        set_busy(false)
-        CE_BARE.body()
+        style_at, CE_BARE.shown, CE_BARE.other = nil, false, false
+        if CE_BARE.me then CE_BARE.me.look = nil end
+        if look.parts then want, placed = nil, nil end      -- otherwise the character is still loading: wait for it
+        set_busy("Loading character")
     elseif was == "body" then
-        ped.hide(true)
-        if look then
+        local other = CE_BARE.other
+        CE_BARE.other = false        -- until the preview is there, the player stays visible
+        if CE_BARE.shown and not other and look and look.parts and not want then
+            -- With a changed body shape the player simply stays and only gets their top back
+            placed = { list = { same_row(look) }, look = look, states = {}, since = now(), done = true }
+            if not CE_BARE.stands() then placed = nil end
+        end
+        if look and not placed then
             want = { list = { new_row(look) }, look = look, scan = false }
             set_busy("Loading character")
         end
@@ -1587,7 +1772,7 @@ local function apply()
     local target = export_look()
     if not target then return say("warning", "The character hasn't finished loading") end
     set_busy("Applying character")
-    wear(target, function(ok, why)
+    local function finish(ok, why)
         if not ok then
             set_busy(false)
             -- The preview was paused meanwhile; the state stays for further changes.
@@ -1597,7 +1782,16 @@ local function apply()
         net.emit("chared:save", target)
         close_editor()
         ui.notify(CE_T("Character applied"))
-    end)
+    end
+    local me = CE_BARE.me
+    if me and target.pieces and not target.donors and not me.asked and not me.falls and me.worn == CE_BARE.key(target) then
+        -- The player already wears exactly this: no second change
+        CE_BARE.me = nil
+        applied = { model = target.model, key = skin.preset(), pieces = target.pieces, origin = {}, target = target }
+        net.emit("chared:dress", target.model, {})
+        return finish(true)
+    end
+    wear(target, finish)
 end
 
 ----------------------------------------------------------------------------------------------------
@@ -1960,7 +2154,7 @@ end
 function actions.original()
     if job then return end
     skin.reset()
-    saved, applied = nil, nil
+    saved, applied, CE_BARE.me = nil, nil, nil
     net.emit("chared:clear")
     close_editor()
     ui.notify(CE_T("You're getting your original character back"))
@@ -1968,7 +2162,17 @@ end
 
 -- On "Body" the real character stands there, a preview would never finish.
 local NEEDS_PREVIEW = { model = true, style = true, roll = true, scan = true, undo = true, redo = true, bundle = true, part = true, story = true, person = true, color = true, random = true, slot_load = true }
-local DURING_JOB = { close = true, camera = true, light = true }
+local DURING_JOB = { close = true, camera = true, light = true, language = true }
+
+-- Language chosen by the player, kept on their PC; anything unknown = automatic again
+do
+    local ok, code = pcall(function() return store and store.get("lang") end)
+    CE_LANG_CHOICE = ok and CE_LANG_KNOWN(code) and code or nil
+end
+function actions.language(d)
+    CE_LANG_CHOICE = CE_LANG_KNOWN(d.code) and d.code or nil
+    if store then pcall(store.set, "lang", CE_LANG_CHOICE or "auto") end
+end
 
 RegisterNUICallback("do", function(data, cb)
     cb({ ok = true })
@@ -2057,7 +2261,10 @@ net.on("chared:saved", function(ok, why)
     if not ok then ui.notify(CE_T("Character not saved: %s", CE_T(tostring(why)))) end
 end)
 
-on("own_died", close_editor)
+on("own_died", function()
+    CE_PLACE.going, CE_PLACE.back, CE_PLACE.home = nil, nil, nil
+    close_editor()
+end)
 on("own_respawned", function()
     if CFG.restore_on_join then set_timeout(3000, restore) end
 end)
@@ -2065,14 +2272,16 @@ on("nui_unloaded", close_editor)
 on("tick", pose.tick)
 on("resource_stopping", function()
     close_editor()
-    if CE_BARE.me and (CE_BARE.me.bare or CE_BARE.me.asked) then pcall(CE_BARE.put_back, CE_BARE.me.back) end
+    if CE_BARE.me and CE_BARE.me.back and CE_BARE.me.worn ~= CE_BARE.key(CE_BARE.me.back) then pcall(CE_BARE.order, CE_BARE.me.back) end
     if #stage_rows > 0 then clear_stage() end
     SetNuiFocus(false, false)
+    local back = CE_PLACE.back
+    if back and CFG.location_return ~= false then pcall(teleport.to, back.x, back.y, back.z, false, { direct = true }) end
 end)
 
 register_command(CFG.command, open_editor, { help = "Open the character editor" })
 set_interval(1000, function() send_parts(); send_person() end)
-set_interval(150, function() preview_step(); wear_step(); CE_BARE.step(); cast_step(); story_step() end)
+set_interval(150, function() preview_step(); wear_step(); CE_BARE.step(); cast_step(); story_step(); CE_PLACE.step() end)
 
 -- Only report once the player is really in the world.
 local hello
