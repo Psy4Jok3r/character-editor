@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Character editor</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="stage" hidden>
+  <div id="drag" aria-hidden="true"></div>
+
+  <svg id="ring" aria-hidden="true"><path class="rear"/><path class="front"/><path class="ticks"/></svg>
+
+  <div id="points" aria-label="Info on the character"></div>
+
+  <nav id="nav" class="glass" aria-label="Main sections"></nav>
+
+  <div id="dock">
+    <div id="pop" class="glass" role="dialog" hidden></div>
+    <div id="toolbar" class="glass">
+      <button id="undo" title="Ctrl+Z"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3"/></svg>Undo</button>
+      <button id="redo" title="Ctrl+Shift+Z"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 14 5-5-5-5M20 9H10a6 6 0 0 0 0 12h3"/></svg>Redo</button>
+      <i></i>
+      <button data-pop="random"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M9 9h.01M15 15h.01M12 12h.01"/></svg>Random</button>
+      <button data-pop="light"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.600 5.600 7 7M17 17l1.400 1.400M5.600 18.400 7 17M17 7l1.400-1.400"/></svg>Light</button>
+      <button data-pop="looks"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h12v16l-6-4-6 4Z"/></svg>Looks</button>
+      <button id="spin" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.500-5.800M20 3v4.500h-4.500"/></svg>Rotate</button>
+      <button id="infos" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.500"/><path d="M12 11v5M12 8h.01"/></svg>Info</button>
+    </div>
+  </div>
+
+  <div id="keys" class="glass" aria-hidden="true"></div>
+
+  <main id="panel" aria-labelledby="title">
+    <header id="heading" class="glass">
+      <span id="symbol"></span>
+      <div><p class="eyebrow" id="context"></p><h2 class="title" id="title"></h2><p id="info"></p></div>
+      <button id="close" class="icon" aria-label="Close editor"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+      <div id="loading" role="status"><i></i></div>
+    </header>
+    <div id="areas" class="glass" role="group" aria-label="Sections"></div>
+    <div id="choices" class="glass">
+    <div id="fixed"></div>
+    <div id="chips" role="group" aria-label="Groups"></div>
+    <div id="content"></div>
+    </div>
+    <section id="palette" class="glass" aria-label="Colors"></section>
+    <footer><button id="done" class="primary">Done</button></footer>
+  </main>
+
+  <aside id="detail" class="glass" hidden></aside>
+  <div id="hint"></div>
+
+  <div id="veil" hidden>
+    <div class="modal glass" role="dialog" aria-modal="true" aria-labelledby="ask-title">
+      <p class="eyebrow">Confirmation</p>
+      <h2 class="title" id="ask-title"></h2><p id="ask-text"></p>
+      <div class="pair"><button class="secondary" id="ask-no">Cancel</button><button class="primary" id="ask-yes"></button></div>
+    </div>
+  </div>
+</div>
+<div id="toasts" aria-live="polite"></div>
+<svg id="cursor" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 2v18l5-5 3.2 7 3-1.3L11 13.8h7z"/></svg>
+<script src="models.js"></script>
+<script src="story.js"></script>
+<script src="groups.js"></script>
+<script src="photos.js"></script>
+<script src="app.js"></script>
+<script src="pad.js"></script>
+</body>
+</html>
