@@ -3,6 +3,9 @@ CE_CONFIG = {
     command = "character",      -- /character opens the editor
     language = "auto",          -- "auto": language of the game; or fixed: en de fr it es es-MX pt-BR pl ru ko zh-CN zh-TW ja
     open_on_first_join = false, -- true: new players without a saved character see the editor right away
+    location = false,           -- false: the editor opens where the player stands. Fixed place: { x = 120.5, y = -340.2, z = 31.0, heading = 90 }
+                                -- (stand there as an admin and type /characterspot: it gives you this line)
+    location_return = true,     -- fixed place only: afterwards bring the player back to where they were
     restore_on_join = true,     -- put the saved character back on after joining and after death
     restore_delay_ms = 5000,    -- wait after loading (so that the resource "save" finishes first)
     slots = 6,                  -- save slots per player (kept on the player's PC)
