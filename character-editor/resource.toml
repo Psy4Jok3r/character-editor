@@ -1,0 +1,14 @@
+description = "Character editor: character, face, clothing and body shape"
+version = "1.0"
+
+server_scripts = ["shared/config.luau", "shared/models.luau", "people.luau", "server.luau"]
+client_scripts = ["shared/config.luau", "shared/models.luau", "shared/story.luau", "shared/skincolors.luau", "shared/lang.luau", "client.luau"]
+
+ui_page = "ui/index.html"
+files = [
+    "ui/index.html", "ui/app.js", "ui/groups.js", "ui/lang_de.js", "ui/lang_es-MX.js", "ui/lang_es.js",
+    "ui/lang_fr.js", "ui/lang_index.js", "ui/lang_it.js", "ui/lang_ja.js", "ui/lang_ko.js", "ui/lang_pl.js",
+    "ui/lang_pt-BR.js", "ui/lang_ru.js", "ui/lang_zh-CN.js", "ui/lang_zh-TW.js", "ui/models.js", "ui/pad.js",
+    "ui/photos.js", "ui/photos_face_f.webp", "ui/photos_face_m.webp", "ui/photos_hair_f.webp",
+    "ui/photos_hair_m.webp", "ui/story.js", "ui/style.css"
+]
