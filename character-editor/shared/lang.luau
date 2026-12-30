@@ -699,10 +699,14 @@ CE_LANGS = {
     },
 }
 
--- FasterMP tells the player's language with locale.get(), e.g. "de" or "pt-BR" (normally that of the game).
+-- FasterMP tells the player's language with locale.get(), e.g. "de" or "pt-BR". That is the language the game was started
+-- with, not the one picked in its settings. So players can also choose in the editor: CE_LANG_CHOICE, nil = automatic.
 local CODES = { en = "en", fr = "fr", de = "de", it = "it", es = "es", pt = "pt-BR", pl = "pl", ru = "ru", ko = "ko", ja = "ja", zh = "zh-CN" }
 local REGIONS = { ["es-mx"] = "es-MX", ["es-419"] = "es-MX", ["zh-hant"] = "zh-TW", ["zh-tw"] = "zh-TW", ["zh-hk"] = "zh-TW" }
-function CE_LANG()
+function CE_LANG_KNOWN(code) return code == "en" or (type(code) == "string" and CE_LANGS[code] ~= nil) end
+-- auto = true: without the choice of the player
+function CE_LANG(auto)
+    if not auto and CE_LANG_KNOWN(CE_LANG_CHOICE) then return CE_LANG_CHOICE end
     if type(CE_CONFIG) == "table" and type(CE_CONFIG.language) == "string" and CE_CONFIG.language ~= "auto" then return CE_CONFIG.language end
     if type(locale) ~= "table" or type(locale.get) ~= "function" then return "en" end
     local ok, code = pcall(locale.get)
